@@ -154,10 +154,22 @@ function symbol(code) {
 }
 
 function runWeather(card) {
-  var url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
-            CONFIG.home.lat.toFixed(4) + "&lon=" + CONFIG.home.lon.toFixed(4);
-  request("GET", url, null, {}, function (err, data) {
-    if (err) return fail(card, "Fikk ikke hentet været (" + err + ")");
+  // 1) weather.json ligger ved siden av siden (hentes av GitHub hver halvtime).
+  //    Det virker også på gamle iPader som ikke godtar sertifikatet til api.met.no.
+  // 2) Reserve: hent direkte fra MET.
+  var direct = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
+               CONFIG.home.lat.toFixed(4) + "&lon=" + CONFIG.home.lon.toFixed(4);
+  request("GET", "weather.json?t=" + new Date().getTime(), null, {}, function (err, data) {
+    if (!err && data && data.properties) return showWeather(card, data);
+    request("GET", direct, null, {}, function (err2, data2) {
+      if (err2) return fail(card, "Fikk ikke hentet været (" + err2 + ")");
+      showWeather(card, data2);
+    });
+  });
+}
+
+function showWeather(card, data) {
+  {
     var ts = data.properties.timeseries, now = new Date(), today = ymd(now);
     var cur = null, max = -99, min = 99, rain = 0, hours = [];
     for (var i = 0; i < ts.length; i++) {
@@ -197,7 +209,7 @@ function runWeather(card) {
     }
     html += '</div><div class="foot">Data fra Meteorologisk institutt (Yr) · oppdatert ' + hhmm(new Date()) + '</div>';
     card.body.innerHTML = html;
-  });
+  }
 }
 
 /* ---------- oppgave 2: reiser fra Entur ---------- */
