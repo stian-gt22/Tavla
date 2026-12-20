@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="apple-mobile-web-app-title" content="Tavla">
+<title>Tavla</title>
+<style>
+  /* Skrevet for gamle iPader (Safari på iOS 9+): ingen grid, ingen flex-gap */
+  html, body { margin: 0; padding: 0; background: #111418; color: #e8eaed;
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif; -webkit-text-size-adjust: 100%; }
+  body { padding: 18px 20px; }
+  .top { overflow: hidden; margin-bottom: 14px; }
+  .clock { float: left; font-size: 64px; font-weight: 200; line-height: 1; }
+  .date { float: left; margin: 10px 0 0 18px; font-size: 20px; color: #9aa0a6; }
+  .status { float: right; margin-top: 14px; font-size: 14px; color: #6b7280; text-align: right; }
+
+  .row { display: table; width: 100%; table-layout: fixed; border-spacing: 14px 0; margin: 0 -14px; }
+  .col { display: table-cell; vertical-align: top; }
+  .card { background: #1b2027; border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; }
+  .card h2 { margin: 0 0 12px 0; font-size: 15px; font-weight: 600; letter-spacing: 1px;
+    text-transform: uppercase; color: #8ab4f8; }
+  .muted { color: #9aa0a6; }
+  .err { color: #f28b82; font-size: 15px; }
+
+  /* Vær */
+  .now { overflow: hidden; }
+  .now .icon { float: left; font-size: 72px; line-height: 1; margin-right: 14px; }
+  .now .temp { float: left; font-size: 64px; font-weight: 200; line-height: 1; }
+  .now .desc { float: left; margin: 6px 0 0 16px; font-size: 18px; line-height: 1.5; }
+  .day { margin-top: 12px; font-size: 17px; color: #c4c7c5; }
+  .hours { display: table; width: 100%; table-layout: fixed; margin-top: 14px; border-top: 1px solid #2c333c; padding-top: 10px; }
+  .hour { display: table-cell; text-align: center; font-size: 15px; }
+  .hour .h { color: #9aa0a6; }
+  .hour .i { font-size: 28px; line-height: 1.3; }
+  .hour .t { font-size: 18px; }
+  .hour .p { color: #8ab4f8; font-size: 13px; height: 16px; }
+
+  /* Reise */
+  .trip { border-top: 1px solid #2c333c; padding: 7px 0; overflow: hidden; }
+  .trip:first-of-type { border-top: 0; padding-top: 0; }
+  .trip .dep { float: left; width: 80px; font-size: 28px; font-weight: 300; line-height: 1.2; }
+  .trip .info { margin-left: 88px; font-size: 16px; line-height: 1.5; }
+  .badge { display: inline-block; min-width: 22px; padding: 1px 7px; margin-right: 4px; border-radius: 5px;
+    font-weight: 700; font-size: 15px; text-align: center; color: #fff; background: #e60000; }
+  .badge.rail { background: #00509e; } .badge.metro { background: #ec700c; }
+  .badge.tram { background: #0b91ef; } .badge.water { background: #682c88; }
+  .late { color: #fdd663; } .cancel { color: #f28b82; font-weight: 700; }
+  .small { font-size: 14px; color: #9aa0a6; }
+  .foot { font-size: 12px; color: #5f6368; margin-top: 4px; }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="clock" id="clock">--:--</div>
+  <div class="date" id="date"></div>
+  <div class="status" id="status">Starter …</div>
+</div>
+
+<div class="row">
+  <div class="col" id="col-left"></div>
+  <div class="col" id="col-right"></div>
+</div>
+
+<script>
+/* =====================================================================
+   INNSTILLINGER – endre her
+   ===================================================================== */
+var CONFIG = {
+  // Hjemme: Gamle Tanumvei, Bærum
+  home: { name: "Gamle Tanumvei", lat: 59.8851, lon: 10.4954 },
+  // Mål: Telenor Fornebu (Snarøyveien 30)
+  work: { name: "Telenor Fornebu", lat: 59.8993, lon: 10.6274 },
+  // Vis reiser der første buss/tog går fra holdeplassen i dette tidsrommet
+  morningFrom: "07:15",
+  morningTo: "08:00",
+  skipWeekend: true,          // hopp over lørdag og søndag
+  clientName: "privat-ipadtavle", // Entur ber om et navn på klienten
+  reloadHours: 6              // last hele siden på nytt med jevne mellomrom
+};
+
+/* =====================================================================
+   OPPGAVER ("tasks") – hver oppgave er et kort på tavla.
+   Ny oppgave: legg til et objekt med id, title, column, every (minutter)
+   og en run(card)-funksjon som fyller kortet.
+   ===================================================================== */
+var TASKS = [
+  { id: "weather", title: "Vær – Gamle Tanumvei", column: "left",  every: 30, run: runWeather },
+  { id: "travel",  title: "Til jobb – Telenor Fornebu", column: "right", every: 3, run: runTravel }
+];
+
+/* ---------- små hjelpere (ES5, ingen fetch/Promise) ---------- */
+function $(id) { return document.getElementById(id); }
+function pad(n) { return (n < 10 ? "0" : "") + n; }
+function esc(s) { return String(s == null ? "" : s).replace(/[&<>"]/g, function (c) {
+  return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]; }); }
+function hhmm(d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); }
+function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+// "2026-12-21T07:12:00+01:00" -> "07:12" (lokal tid fra Entur, uten å stole på Date.parse)
+function timeOf(iso) { return iso ? iso.substr(11, 5) : ""; }
+function dateOf(iso) { return iso ? iso.substr(0, 10) : ""; }
+// "2026-12-19T12:00:00Z" -> Date (MET bruker UTC)
+function parseUTC(s) {
+  return new Date(Date.UTC(+s.substr(0, 4), +s.substr(5, 2) - 1, +s.substr(8, 2),
+                           +s.substr(11, 2), +s.substr(14, 2), 0));
+}
+function tzOffset(d) {
+  var m = -d.getTimezoneOffset(), sign = m >= 0 ? "+" : "-"; m = Math.abs(m);
+  return sign + pad(Math.floor(m / 60)) + ":" + pad(m % 60);
+}
+var DAYS = ["søndag", "mandag", "tirsdag", "onsdag", "torsdag", "fredag", "lørdag"];
+var MONTHS = ["januar", "februar", "mars", "april", "mai", "juni", "juli", "august",
+              "september", "oktober", "november", "desember"];
+
+function request(method, url, body, headers, done) {
+  var x = new XMLHttpRequest();
+  x.open(method, url, true);
+  x.timeout = 20000;
+  for (var k in headers) { if (headers.hasOwnProperty(k)) x.setRequestHeader(k, headers[k]); }
+  x.onreadystatechange = function () {
+    if (x.readyState !== 4) return;
+    if (x.status >= 200 && x.status < 300) {
+      try { done(null, JSON.parse(x.responseText)); } catch (e) { done("Ugyldig svar"); }
+    } else { done("Feil " + (x.status || "nettverk")); }
+  };
+  x.ontimeout = function () { done("Tidsavbrudd"); };
+  x.send(body || null);
+}
+
+/* ---------- oppgave 1: vær fra MET (Yr) ---------- */
+var SYMBOLS = [ // rekkefølgen betyr noe: mest spesifikke først
+  ["thunder", "⛈", "torden"], ["heavysnow", "❄️", "kraftig snø"], ["lightsnow", "🌨", "lett snø"],
+  ["snow", "🌨", "snø"], ["heavysleet", "🌨", "kraftig sludd"], ["lightsleet", "🌨", "lett sludd"],
+  ["sleet", "🌨", "sludd"], ["heavyrain", "🌧", "kraftig regn"], ["lightrain", "🌦", "lett regn"],
+  ["rain", "🌧", "regn"], ["fog", "🌫", "tåke"], ["cloudy", "☁️", "skyet"],
+  ["partlycloudy", "⛅", "delvis skyet"], ["fair", "🌤", "lettskyet"], ["clearsky", "☀️", "klarvær"]
+];
+function symbol(code) {
+  if (!code) return { icon: "·", text: "" };
+  var night = code.indexOf("_night") > -1 || code.indexOf("_polartwilight") > -1;
+  var base = code.split("_")[0];
+  for (var i = 0; i < SYMBOLS.length; i++) {
+    if (base.indexOf(SYMBOLS[i][0]) > -1) {
+      var icon = SYMBOLS[i][1], text = SYMBOLS[i][2];
+      if (night && (SYMBOLS[i][0] === "clearsky" || SYMBOLS[i][0] === "fair")) icon = "🌙";
+      if (base.indexOf("showers") > -1 && SYMBOLS[i][0] !== "thunder") text += "byger";
+      return { icon: icon, text: text.charAt(0).toUpperCase() + text.slice(1) };
+    }
+  }
+  return { icon: "·", text: code };
+}
+
+function runWeather(card) {
+  var url = "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=" +
+            CONFIG.home.lat.toFixed(4) + "&lon=" + CONFIG.home.lon.toFixed(4);
+  request("GET", url, null, {}, function (err, data) {
+    if (err) return fail(card, "Fikk ikke hentet været (" + err + ")");
+    var ts = data.properties.timeseries, now = new Date(), today = ymd(now);
+    var cur = null, max = -99, min = 99, rain = 0, hours = [];
+    for (var i = 0; i < ts.length; i++) {
+      var t = parseUTC(ts[i].time), d = ts[i].data, inst = d.instant.details;
+      if (t.getTime() + 3600000 < now.getTime()) continue; // timen er passert
+      if (!cur) cur = ts[i];
+      if (ymd(t) === today) {
+        if (inst.air_temperature > max) max = inst.air_temperature;
+        if (inst.air_temperature < min) min = inst.air_temperature;
+        if (d.next_1_hours) rain += d.next_1_hours.details.precipitation_amount;
+      }
+      // neste timer, hver 2. time, inntil 6 stk
+      if (hours.length < 6 && t.getTime() > now.getTime() && t.getHours() % 2 === 0) {
+        var nx = d.next_1_hours || d.next_6_hours;
+        hours.push({ t: t, temp: inst.air_temperature,
+          sym: nx ? nx.summary.symbol_code : "",
+          p: d.next_1_hours ? d.next_1_hours.details.precipitation_amount : 0 });
+      }
+    }
+    if (!cur) return fail(card, "Ingen værdata");
+    var ci = cur.data.instant.details;
+    var cs = symbol((cur.data.next_1_hours || cur.data.next_6_hours || { summary: {} }).summary.symbol_code);
+    var html = '<div class="now"><div class="icon">' + cs.icon + '</div>' +
+      '<div class="temp">' + Math.round(ci.air_temperature) + '°</div>' +
+      '<div class="desc">' + esc(cs.text) + '<br><span class="muted">Vind ' +
+      Math.round(ci.wind_speed) + ' m/s</span></div></div>';
+    if (max > -99) {
+      html += '<div class="day">Resten av dagen: ' + Math.round(min) + '° til ' + Math.round(max) + '°, ' +
+        (rain > 0.05 ? rain.toFixed(1).replace(".", ",") + ' mm nedbør' : 'opphold') + '</div>';
+    }
+    html += '<div class="hours">';
+    for (var j = 0; j < hours.length; j++) {
+      var h = hours[j], s = symbol(h.sym);
+      html += '<div class="hour"><div class="h">' + pad(h.t.getHours()) + '</div><div class="i">' + s.icon +
+        '</div><div class="t">' + Math.round(h.temp) + '°</div><div class="p">' +
+        (h.p > 0 ? h.p.toFixed(1).replace(".", ",") : '') + '</div></div>';
+    }
+    html += '</div><div class="foot">Data fra Meteorologisk institutt (Yr) · oppdatert ' + hhmm(new Date()) + '</div>';
+    card.body.innerHTML = html;
+  });
+}
+
+/* ---------- oppgave 2: reiser fra Entur ---------- */
+function travelDay() {
+  // Etter morgenvinduet er over: vis neste (hverdags)dag
+  var d = new Date(), end = CONFIG.morningTo.split(":");
+  var past = d.getHours() * 60 + d.getMinutes() > (+end[0]) * 60 + (+end[1]);
+  if (past) d.setDate(d.getDate() + 1);
+  while (CONFIG.skipWeekend && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1);
+  return d;
+}
+
+function runTravel(card) {
+  var day = travelDay(), from = CONFIG.morningFrom.split(":");
+  // Start søket litt før, siden reisen begynner med å gå til holdeplassen
+  var start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), +from[0], +from[1] - 30, 0);
+  var dateTime = ymd(start) + "T" + pad(start.getHours()) + ":" + pad(start.getMinutes()) + ":00" + tzOffset(start);
+
+  var q = '{ trip(from: {name: ' + JSON.stringify(CONFIG.home.name) +
+    ', coordinates: {latitude: ' + CONFIG.home.lat + ', longitude: ' + CONFIG.home.lon + '}}' +
+    ', to: {name: ' + JSON.stringify(CONFIG.work.name) +
+    ', coordinates: {latitude: ' + CONFIG.work.lat + ', longitude: ' + CONFIG.work.lon + '}}' +
+    ', dateTime: "' + dateTime + '", searchWindow: 90, numTripPatterns: 20) {' +
+    ' tripPatterns { expectedStartTime expectedEndTime duration' +
+    '  legs { mode expectedStartTime aimedStartTime expectedEndTime realtime distance' +
+    '   fromPlace { name } toPlace { name }' +
+    '   line { publicCode transportMode }' +
+    '   fromEstimatedCall { cancellation destinationDisplay { frontText } }' +
+    '   situations { summary { value } } } } } }';
+
+  request("POST", "https://api.entur.io/journey-planner/v3/graphql", JSON.stringify({ query: q }),
+    { "Content-Type": "application/json", "ET-Client-Name": CONFIG.clientName },
+    function (err, data) {
+      if (err || !data || !data.data) return fail(card, "Fikk ikke hentet reiser (" + (err || "ukjent feil") + ")");
+      var pats = data.data.trip.tripPatterns, list = [], seen = {};
+      for (var i = 0; i < pats.length; i++) {
+        var p = pats[i], first = null;
+        for (var k = 0; k < p.legs.length; k++) { if (p.legs[k].mode !== "foot") { first = p.legs[k]; break; } }
+        if (!first) continue;
+        var dep = timeOf(first.aimedStartTime);
+        if (dateOf(first.aimedStartTime) !== ymd(day)) continue;
+        if (dep < CONFIG.morningFrom || dep > CONFIG.morningTo) continue;
+        // Én rad per avgang: behold reisen som kommer raskest fram
+        var key = dep + "|" + (first.line ? first.line.publicCode : "") + "|" + first.fromPlace.name;
+        if (seen[key]) {
+          if (p.expectedEndTime < seen[key].p.expectedEndTime) { seen[key].p = p; seen[key].first = first; }
+          continue;
+        }
+        seen[key] = { p: p, first: first };
+        list.push(seen[key]);
+      }
+      list.sort(function (a, b) { return a.first.aimedStartTime < b.first.aimedStartTime ? -1 : 1; });
+
+      var label = ymd(day) === ymd(new Date()) ? "I dag" :
+        DAYS[day.getDay()].charAt(0).toUpperCase() + DAYS[day.getDay()].slice(1) + " " + day.getDate() + ". " + MONTHS[day.getMonth()];
+      var html = '<div class="small" style="margin-bottom:10px">' + label + ', avgang ' +
+        CONFIG.morningFrom + '–' + CONFIG.morningTo + '</div>';
+      if (!list.length) html += '<div class="muted">Ingen avganger funnet i tidsrommet.</div>';
+
+      for (var j = 0; j < list.length && j < 8; j++) {
+        var it = list[j], f = it.first, legs = it.p.legs, parts = [], notes = [];
+        var cancelled = false;
+        for (var m = 0; m < legs.length; m++) {
+          var L = legs[m];
+          if (L.mode === "foot") continue;
+          var mode = (L.line && L.line.transportMode) || L.mode;
+          parts.push('<span class="badge ' + esc(mode) + '">' + esc(L.line ? L.line.publicCode || mode : mode) + '</span>');
+          if (L.fromEstimatedCall && L.fromEstimatedCall.cancellation) cancelled = true;
+          if (L.situations && L.situations.length && L.situations[0].summary && L.situations[0].summary.length)
+            notes.push(L.situations[0].summary[0].value);
+        }
+        var aimed = timeOf(f.aimedStartTime), exp = timeOf(f.expectedStartTime);
+        var depHtml = (exp !== aimed) ? '<span class="late">' + exp + '</span>' : aimed;
+        var walk = legs[0].mode === "foot" ? 'Gå ' + timeOf(it.p.expectedStartTime) + ' · ' : '';
+        html += '<div class="trip"><div class="dep">' + depHtml + '</div><div class="info">' +
+          parts.join(' ') + (cancelled ? ' <span class="cancel">INNSTILT</span>' : '') +
+          ' fra ' + esc(f.fromPlace.name) +
+          '<br><span class="small">' + walk + 'Fremme ' + timeOf(it.p.expectedEndTime) +
+          ' (' + Math.round(it.p.duration / 60) + ' min)' + (exp !== aimed ? ' · rutetid ' + aimed : '') + '</span>' +
+          (notes.length ? '<br><span class="small late">' + esc(notes[0]) + '</span>' : '') +
+          '</div></div>';
+      }
+      html += '<div class="foot">Reisedata fra Entur · oppdatert ' + hhmm(new Date()) + '</div>';
+      card.body.innerHTML = html;
+    });
+}
+
+/* ---------- motoren som kjører oppgavene ---------- */
+function fail(card, msg) {
+  card.body.innerHTML = (card.body.innerHTML.indexOf("foot") > -1 ? card.body.innerHTML : "") +
+    '<div class="err">' + esc(msg) + ' – prøver igjen snart.</div>';
+}
+
+function tick() {
+  var d = new Date();
+  $("clock").innerHTML = hhmm(d);
+  var wd = DAYS[d.getDay()];
+  $("date").innerHTML = wd.charAt(0).toUpperCase() + wd.slice(1) + " " + d.getDate() + ". " + MONTHS[d.getMonth()];
+}
+
+function boot() {
+  tick(); setInterval(tick, 10000);
+  for (var i = 0; i < TASKS.length; i++) {
+    (function (task) {
+      var el = document.createElement("div");
+      el.className = "card";
+      el.innerHTML = '<h2>' + esc(task.title) + '</h2><div class="muted">Henter …</div>';
+      $(task.column === "right" ? "col-right" : "col-left").appendChild(el);
+      var card = { el: el, body: el.lastChild };
+      var go = function () {
+        try { task.run(card); } catch (e) { fail(card, "Feil: " + e.message); }
+        $("status").innerHTML = "Sist sjekket " + hhmm(new Date());
+      };
+      go(); setInterval(go, task.every * 60000);
+    })(TASKS[i]);
+  }
+  // Full omlasting med jevne mellomrom holder gamle Safari stabil
+  setTimeout(function () { location.reload(); }, CONFIG.reloadHours * 3600000);
+}
+boot();
+</script>
+</body>
+</html>
