@@ -50,6 +50,10 @@
   .late { color: #fdd663; } .cancel { color: #f28b82; font-weight: 700; }
   .small { font-size: 14px; color: #9aa0a6; }
   .foot { font-size: 12px; color: #5f6368; margin-top: 4px; }
+
+  /* Nattmodus */
+  #night { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 99;
+    background: #000; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -59,6 +63,8 @@
   <div class="date" id="date"></div>
   <div class="status" id="status">Starter …</div>
 </div>
+
+<div id="night"></div>
 
 <div class="row">
   <div class="col" id="col-left"></div>
@@ -79,7 +85,11 @@ var CONFIG = {
   morningTo: "08:00",
   skipWeekend: true,          // hopp over lørdag og søndag
   clientName: "privat-ipadtavle", // Entur ber om et navn på klienten
-  reloadHours: 6              // last hele siden på nytt med jevne mellomrom
+  reloadHours: 6,             // last hele siden på nytt med jevne mellomrom
+  // Nattmodus: svart skjerm i dette tidsrommet (trykk på skjermen for å se tavla i 1 minutt)
+  nightFrom: "23:00",
+  nightTo: "06:30",
+  nightPeekSeconds: 60
 };
 
 /* =====================================================================
@@ -310,8 +320,33 @@ function tick() {
   $("date").innerHTML = wd.charAt(0).toUpperCase() + wd.slice(1) + " " + d.getDate() + ". " + MONTHS[d.getMonth()];
 }
 
+/* ---------- nattmodus ---------- */
+function minutesOf(hm) { var a = hm.split(":"); return (+a[0]) * 60 + (+a[1]); }
+function isNight() {
+  var d = new Date(), m = d.getHours() * 60 + d.getMinutes();
+  var a = minutesOf(CONFIG.nightFrom), b = minutesOf(CONFIG.nightTo);
+  return a > b ? (m >= a || m < b) : (m >= a && m < b);
+}
+var peekUntil = 0, wasNight = isNight();
+function updateNight() {
+  var night = isNight();
+  $("night").style.display = (night && new Date().getTime() > peekUntil) ? "block" : "none";
+  // Når natta er over: last siden på nytt, så alt er ferskt om morgenen
+  if (wasNight && !night) { location.reload(); return; }
+  wasNight = night;
+}
+function peek(e) {
+  if (e && e.preventDefault) e.preventDefault();
+  peekUntil = new Date().getTime() + CONFIG.nightPeekSeconds * 1000;
+  for (var i = 0; i < TASKS.length; i++) { if (TASKS[i].go) TASKS[i].go(); }
+  updateNight();
+}
+
 function boot() {
   tick(); setInterval(tick, 10000);
+  $("night").addEventListener("touchstart", peek, false);
+  $("night").addEventListener("click", peek, false);
+  updateNight(); setInterval(updateNight, 15000);
   for (var i = 0; i < TASKS.length; i++) {
     (function (task) {
       var el = document.createElement("div");
@@ -323,6 +358,7 @@ function boot() {
         try { task.run(card); } catch (e) { fail(card, "Feil: " + e.message); }
         $("status").innerHTML = "Sist sjekket " + hhmm(new Date());
       };
+      task.go = go;
       go(); setInterval(go, task.every * 60000);
     })(TASKS[i]);
   }
