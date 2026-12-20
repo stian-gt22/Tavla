@@ -1,0 +1,36 @@
+name: Hent vaer
+
+on:
+  schedule:
+    - cron: "7,37 * * * *"   # hver halvtime (GitHub kan forsinke litt)
+  workflow_dispatch:          # gjør det mulig å kjøre den manuelt
+
+permissions:
+  contents: write
+  pages: write
+
+jobs:
+  vaer:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Hent værmelding fra MET for Gamle Tanumvei
+        run: |
+          curl -sf -A "Tavla github.com/${{ github.repository }}" \
+            "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=59.8851&lon=10.4954" \
+            | jq -c '{updated: .properties.meta.updated_at, properties: {timeseries: .properties.timeseries[0:48]}}' \
+            > weather.json
+          test -s weather.json
+
+      - name: Lagre og publiser
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "tavla-bot"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add weather.json
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "Oppdater vær"
+          git push
+          gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
