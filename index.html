@@ -51,6 +51,12 @@
   .small { font-size: 14px; color: #9aa0a6; }
   .foot { font-size: 12px; color: #5f6368; margin-top: 4px; }
 
+  /* Nyheter */
+  .news { border-top: 1px solid #2c333c; padding: 7px 0; font-size: 17px; line-height: 1.35; overflow: hidden; }
+  .news:first-child { border-top: 0; padding-top: 0; }
+  .news .nt { float: left; width: 48px; font-size: 14px; color: #9aa0a6; padding-top: 2px; }
+  .news .nx { margin-left: 52px; }
+
   /* Nattmodus */
   #night { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 99;
     background: #000; cursor: pointer; }
@@ -99,7 +105,8 @@ var CONFIG = {
    ===================================================================== */
 var TASKS = [
   { id: "weather", title: "Vær – Gamle Tanumvei", column: "left",  every: 30, run: runWeather },
-  { id: "travel",  title: "Til jobb – Telenor Fornebu", column: "right", every: 3, run: runTravel }
+  { id: "travel",  title: "Til jobb – Telenor Fornebu", column: "right", every: 3, run: runTravel },
+  { id: "news",    title: "Toppsaker fra NRK", column: "left",  every: 10, run: runNews }
 ];
 
 /* ---------- små hjelpere (ES5, ingen fetch/Promise) ---------- */
@@ -305,6 +312,24 @@ function runTravel(card) {
       html += '<div class="foot">Reisedata fra Entur · oppdatert ' + hhmm(new Date()) + '</div>';
       card.body.innerHTML = html;
     });
+}
+
+/* ---------- oppgave 3: toppsaker fra NRK (news.json hentes av GitHub) ---------- */
+function runNews(card) {
+  request("GET", "news.json?t=" + new Date().getTime(), null, {}, function (err, data) {
+    if (err || !data || !data.items) return fail(card, "Fikk ikke hentet nyheter (" + (err || "ingen data") + ")");
+    var html = "", today = ymd(new Date());
+    for (var i = 0; i < data.items.length && i < 6; i++) {
+      var it = data.items[i], when = "";
+      if (it.time) {
+        var d = new Date(it.time);
+        when = ymd(d) === today ? hhmm(d) : d.getDate() + "." + (d.getMonth() + 1) + ".";
+      }
+      html += '<div class="news"><div class="nt">' + when + '</div><div class="nx">' + esc(it.title) + '</div></div>';
+    }
+    html += '<div class="foot">Kilde: NRK · oppdatert ' + hhmm(new Date()) + '</div>';
+    card.body.innerHTML = html;
+  });
 }
 
 /* ---------- motoren som kjører oppgavene ---------- */
