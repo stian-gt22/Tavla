@@ -84,12 +84,13 @@
 var CONFIG = {
   // Hjemme: Gamle Tanumvei, Bærum
   home: { name: "Gamle Tanumvei", lat: 59.8851, lon: 10.4954 },
-  // Mål: Telenor Fornebu (Snarøyveien 30)
+  // Reisemål: hverdager i jobbvinduet -> Telenor Fornebu, ellers -> Oslo S
   work: { name: "Telenor Fornebu", lat: 59.8993, lon: 10.6274 },
-  // Vis reiser der første buss/tog går fra holdeplassen i dette tidsrommet
-  morningFrom: "07:15",
-  morningTo: "08:00",
-  skipWeekend: true,          // hopp over lørdag og søndag
+  city: { name: "Oslo S", place: "NSR:StopPlace:59872" },
+  workFrom: "07:00",
+  workTo: "08:30",
+  workWeekdaysOnly: true,     // lørdag og søndag: alltid Oslo S
+  aheadMinutes: 45,           // vis avganger de neste 45 minuttene
   clientName: "privat-ipadtavle", // Entur ber om et navn på klienten
   reloadHours: 6,             // last hele siden på nytt med jevne mellomrom
   // Nattmodus: svart skjerm i dette tidsrommet (trykk på skjermen for å se tavla i 1 minutt)
@@ -105,7 +106,7 @@ var CONFIG = {
    ===================================================================== */
 var TASKS = [
   { id: "weather", title: "Vær – Gamle Tanumvei", column: "left",  every: 30, run: runWeather },
-  { id: "travel",  title: "Til jobb – Telenor Fornebu", column: "right", every: 3, run: runTravel },
+  { id: "travel",  title: "Kollektivt", column: "right", every: 2, run: runTravel },
   { id: "news",    title: "Toppsaker fra NRK", column: "left",  every: 10, run: runNews }
 ];
 
@@ -230,26 +231,36 @@ function showWeather(card, data) {
 }
 
 /* ---------- oppgave 2: reiser fra Entur ---------- */
-function travelDay() {
-  // Etter morgenvinduet er over: vis neste (hverdags)dag
-  var d = new Date(), end = CONFIG.morningTo.split(":");
-  var past = d.getHours() * 60 + d.getMinutes() > (+end[0]) * 60 + (+end[1]);
-  if (past) d.setDate(d.getDate() + 1);
-  while (CONFIG.skipWeekend && (d.getDay() === 0 || d.getDay() === 6)) d.setDate(d.getDate() + 1);
-  return d;
+// "2026-12-21T07:12:00+01:00" -> Date (uten å stole på Date.parse i gamle Safari)
+function parseIso(t) {
+  var ms = Date.UTC(+t.substr(0, 4), +t.substr(5, 2) - 1, +t.substr(8, 2), +t.substr(11, 2), +t.substr(14, 2), +t.substr(17, 2) || 0);
+  var z = t.substr(19).replace(/^\.\d+/, "");
+  if (z && z !== "Z") {
+    var sign = z.charAt(0) === "-" ? -1 : 1;
+    ms -= sign * ((+z.substr(1, 2)) * 60 + (+z.substr(4, 2))) * 60000;
+  }
+  return new Date(ms);
+}
+
+function currentTarget(now) {
+  var m = now.getHours() * 60 + now.getMinutes(), wd = now.getDay();
+  var weekday = wd >= 1 && wd <= 5;
+  if ((weekday || !CONFIG.workWeekdaysOnly) && m >= minutesOf(CONFIG.workFrom) && m < minutesOf(CONFIG.workTo))
+    return { label: "Til jobb – Telenor Fornebu",
+      gql: '{name: ' + JSON.stringify(CONFIG.work.name) + ', coordinates: {latitude: ' + CONFIG.work.lat + ', longitude: ' + CONFIG.work.lon + '}}' };
+  return { label: "Til Oslo S", gql: '{name: ' + JSON.stringify(CONFIG.city.name) + ', place: "' + CONFIG.city.place + '"}' };
 }
 
 function runTravel(card) {
-  var day = travelDay(), from = CONFIG.morningFrom.split(":");
-  // Start søket litt før, siden reisen begynner med å gå til holdeplassen
-  var start = new Date(day.getFullYear(), day.getMonth(), day.getDate(), +from[0], +from[1] - 30, 0);
-  var dateTime = ymd(start) + "T" + pad(start.getHours()) + ":" + pad(start.getMinutes()) + ":00" + tzOffset(start);
+  var now = new Date(), target = currentTarget(now);
+  card.el.firstChild.innerHTML = esc(target.label);
+  var until = new Date(now.getTime() + CONFIG.aheadMinutes * 60000);
+  var dateTime = ymd(now) + "T" + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":00" + tzOffset(now);
 
   var q = '{ trip(from: {name: ' + JSON.stringify(CONFIG.home.name) +
     ', coordinates: {latitude: ' + CONFIG.home.lat + ', longitude: ' + CONFIG.home.lon + '}}' +
-    ', to: {name: ' + JSON.stringify(CONFIG.work.name) +
-    ', coordinates: {latitude: ' + CONFIG.work.lat + ', longitude: ' + CONFIG.work.lon + '}}' +
-    ', dateTime: "' + dateTime + '", searchWindow: 90, numTripPatterns: 20) {' +
+    ', to: ' + target.gql +
+    ', dateTime: "' + dateTime + '", searchWindow: ' + (CONFIG.aheadMinutes + 15) + ', numTripPatterns: 20) {' +
     ' tripPatterns { expectedStartTime expectedEndTime duration' +
     '  legs { mode expectedStartTime aimedStartTime expectedEndTime realtime distance' +
     '   fromPlace { name } toPlace { name }' +
@@ -266,11 +277,10 @@ function runTravel(card) {
         var p = pats[i], first = null;
         for (var k = 0; k < p.legs.length; k++) { if (p.legs[k].mode !== "foot") { first = p.legs[k]; break; } }
         if (!first) continue;
-        var dep = timeOf(first.aimedStartTime);
-        if (dateOf(first.aimedStartTime) !== ymd(day)) continue;
-        if (dep < CONFIG.morningFrom || dep > CONFIG.morningTo) continue;
+        var depAt = parseIso(first.expectedStartTime || first.aimedStartTime);
+        if (depAt.getTime() < now.getTime() || depAt.getTime() > until.getTime()) continue;
         // Én rad per avgang: behold reisen som kommer raskest fram
-        var key = dep + "|" + (first.line ? first.line.publicCode : "") + "|" + first.fromPlace.name;
+        var key = timeOf(first.aimedStartTime) + "|" + (first.line ? first.line.publicCode : "") + "|" + first.fromPlace.name;
         if (seen[key]) {
           if (p.expectedEndTime < seen[key].p.expectedEndTime) { seen[key].p = p; seen[key].first = first; }
           continue;
@@ -278,13 +288,11 @@ function runTravel(card) {
         seen[key] = { p: p, first: first };
         list.push(seen[key]);
       }
-      list.sort(function (a, b) { return a.first.aimedStartTime < b.first.aimedStartTime ? -1 : 1; });
+      list.sort(function (a, b) { return a.first.expectedStartTime < b.first.expectedStartTime ? -1 : 1; });
 
-      var label = ymd(day) === ymd(new Date()) ? "I dag" :
-        DAYS[day.getDay()].charAt(0).toUpperCase() + DAYS[day.getDay()].slice(1) + " " + day.getDate() + ". " + MONTHS[day.getMonth()];
-      var html = '<div class="small" style="margin-bottom:10px">' + label + ', avgang ' +
-        CONFIG.morningFrom + '–' + CONFIG.morningTo + '</div>';
-      if (!list.length) html += '<div class="muted">Ingen avganger funnet i tidsrommet.</div>';
+      var html = '<div class="small" style="margin-bottom:10px">Avganger neste ' + CONFIG.aheadMinutes +
+        ' min (' + hhmm(now) + '–' + hhmm(until) + ')</div>';
+      if (!list.length) html += '<div class="muted">Ingen avganger de neste ' + CONFIG.aheadMinutes + ' minuttene.</div>';
 
       for (var j = 0; j < list.length && j < 8; j++) {
         var it = list[j], f = it.first, legs = it.p.legs, parts = [], notes = [];
