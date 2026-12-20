@@ -54,5 +54,6 @@ jobs:
           git add weather.json news.json 2>/dev/null || git add weather.json
           if git diff --cached --quiet; then exit 0; fi
           git commit -m "Oppdater vær og nyheter"
+          git pull --rebase origin main
           git push
           gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
