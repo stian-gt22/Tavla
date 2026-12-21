@@ -59,6 +59,10 @@
   .news .nt { float: left; width: 48px; font-size: 14px; color: #9aa0a6; padding-top: 2px; }
   .news .nx { margin-left: 52px; }
 
+  /* Dagen i dag */
+  .dl { font-size: 15px; line-height: 1.35; padding: 3px 0; }
+  .dl b { font-weight: 600; }
+
   /* Nattmodus */
   #night { display: none; position: fixed; top: 0; left: 0; right: 0; bottom: 0; z-index: 99;
     background: #000; cursor: pointer; }
@@ -124,7 +128,8 @@ var CONFIG = {
 var TASKS = [
   { id: "weather", title: "Vær – Gamle Tanumvei", column: "left",  every: 30, run: runWeather },
   { id: "travel",  title: "Kollektivt", column: "right", every: 2, run: runTravel },
-  { id: "news",    title: "Toppsaker fra NRK", column: "left",  every: 10, run: runNews }
+  { id: "news",    title: "Toppsaker fra NRK", column: "left",  every: 10, run: runNews },
+  { id: "today",   title: "Dagen i dag", column: "right", every: 30, run: runToday }
 ];
 
 /* ---------- små hjelpere (ES5, ingen fetch/Promise) ---------- */
@@ -311,7 +316,7 @@ function runTravel(card) {
         ' min (' + hhmm(now) + '–' + hhmm(until) + ')</div>';
       if (!list.length) html += '<div class="muted">Ingen avganger de neste ' + CONFIG.aheadMinutes + ' minuttene.</div>';
 
-      for (var j = 0; j < list.length && j < 8; j++) {
+      for (var j = 0; j < list.length && j < 5; j++) {
         var it = list[j], f = it.first, legs = it.p.legs, parts = [], notes = [];
         var cancelled = false;
         for (var m = 0; m < legs.length; m++) {
@@ -354,6 +359,69 @@ function runNews(card) {
     }
     html += '<div class="foot">Kilde: NRK · oppdatert ' + hhmm(new Date()) + '</div>';
     card.body.innerHTML = html;
+  });
+}
+
+/* ---------- oppgave 4: dagen i dag ---------- */
+// Soloppgang/-nedgang (soloppgangsligningen, ca. ±1 min nøyaktighet)
+function sunTimes(day, lat, lon) {
+  var rad = Math.PI / 180;
+  var noon = new Date(day.getFullYear(), day.getMonth(), day.getDate(), 12, 0, 0);
+  var jd = noon.getTime() / 86400000 + 2440587.5;
+  var n = Math.round(jd - 2451545.0 + 0.0008);
+  var js = n - lon / 360;
+  var M = (357.5291 + 0.98560028 * js) % 360;
+  var C = 1.9148 * Math.sin(M * rad) + 0.02 * Math.sin(2 * M * rad) + 0.0003 * Math.sin(3 * M * rad);
+  var L = (M + C + 180 + 102.9372) % 360;
+  var jt = 2451545.0 + js + 0.0053 * Math.sin(M * rad) - 0.0069 * Math.sin(2 * L * rad);
+  var dec = Math.asin(Math.sin(L * rad) * Math.sin(23.4397 * rad));
+  var cosw = (Math.sin(-0.833 * rad) - Math.sin(lat * rad) * Math.sin(dec)) / (Math.cos(lat * rad) * Math.cos(dec));
+  if (cosw > 1 || cosw < -1) return null; // mørketid / midnattssol
+  var w = Math.acos(cosw) / rad / 360;
+  var toDate = function (j) { return new Date((j - 2440587.5) * 86400000); };
+  return { rise: toDate(jt - w), set: toDate(jt + w), minutes: Math.round(w * 2 * 1440) };
+}
+function isoWeek(d) {
+  var t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  var wd = t.getUTCDay() || 7;
+  t.setUTCDate(t.getUTCDate() + 4 - wd);
+  var y0 = new Date(Date.UTC(t.getUTCFullYear(), 0, 1));
+  return Math.ceil(((t - y0) / 86400000 + 1) / 7);
+}
+function dayOfYear(d) {
+  return Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - new Date(d.getFullYear(), 0, 1)) / 86400000) + 1;
+}
+function hm(min) { return Math.floor(min / 60) + " t " + (min % 60) + " min"; }
+
+function runToday(card) {
+  var now = new Date(), y = new Date(now.getTime() - 86400000);
+  var leap = new Date(now.getFullYear(), 1, 29).getMonth() === 1;
+  var lines = [];
+  lines.push("📅 Uke " + isoWeek(now) + " · dag " + dayOfYear(now) + " av " + (leap ? 366 : 365));
+  var s = sunTimes(now, CONFIG.home.lat, CONFIG.home.lon), sy = sunTimes(y, CONFIG.home.lat, CONFIG.home.lon);
+  if (s) {
+    var diff = sy ? s.minutes - sy.minutes : 0;
+    lines.push("☀️ Opp " + hhmm(s.rise) + " · ned " + hhmm(s.set) + " · " + hm(s.minutes) + " dagslys" +
+      ' <span class="muted">(' + (diff > 0 ? "+" : diff < 0 ? "−" : "±") + Math.abs(diff) + " min)</span>");
+  }
+  var render = function (info) {
+    var html = "", i, extra = [];
+    if (info) {
+      for (i = 0; i < (info.special || []).length; i++) extra.push("✨ " + esc(info.special[i]));
+      if (info.names) extra.push("📛 Navnedag: " + esc(info.names));
+      for (i = 0; i < (info.events || []).length; i++) {
+        var e = info.events[i];
+        extra.push("📜 <b>" + esc(e.year) + "</b>" + (e.norsk ? " (Norge)" : "") + ": " + esc(e.text));
+      }
+      if (info.born) extra.push("🎂 Født i dag <b>" + esc(info.born.year) + "</b>: " + esc(info.born.text));
+    }
+    var all = lines.concat(extra);
+    for (i = 0; i < all.length; i++) html += '<div class="dl">' + all[i] + '</div>';
+    html += '<div class="foot">' + (info ? "Kilde: Wikipedia · " : "") + "oppdatert " + hhmm(new Date()) + "</div>";
+    card.body.innerHTML = html;
+  };
+  request("GET", "today.json?t=" + now.getTime(), null, {}, function (err, data) {
+    render(!err && data && data.date === ymd(now) ? data : null);
   });
 }
 
