@@ -103,7 +103,13 @@ var CONFIG = {
   // Radio: NRK P2 etter fast tidsplan (krever ett trykk på skjermen etter at tavla er åpnet)
   radio: {
     name: "NRK P2",
-    url: "https://cdn0-47115-liveedge3.dna.contentdelivery.net/47115-liveedge3/p2/muxed.m3u8?adap=audio&aco=aac",
+    // Strømmer i prioritert rekkefølge. MP3 virker best på gamle iPader; neste brukes hvis en feiler.
+    sources: [
+      { label: "mp3", url: "https://lyd.nrk.no/nrk_radio_p2_mp3_h" },
+      { label: "mp3 (http)", url: "http://lyd.nrk.no/nrk_radio_p2_mp3_h" },
+      { label: "aac", url: "https://lyd.nrk.no/nrk_radio_p2_aac_h" },
+      { label: "hls", url: "https://nrk-live-radio-world.akamaized.net/p2/muxed.m3u8?adap=audio&aco=aac" }
+    ],
     weekday: { from: "06:45", to: "07:45" },
     weekend: { from: "08:30", to: "10:00" },  // lørdag, søndag og helligdager
     extraHolidays: []                          // f.eks. ["12-24", "12-31"] for julaften og nyttårsaften
@@ -392,7 +398,8 @@ function peek(e) {
 }
 
 /* ---------- radio: NRK P2 etter tidsplan ---------- */
-var RADIO = { armed: false, armedAt: 0, playing: false, url: CONFIG.radio.url, manualOn: false, skipUntil: 0 };
+var RADIO = { armed: false, armedAt: 0, playing: false, src: 0, fails: 0, lastError: "", manualOn: false, skipUntil: 0 };
+function radioSource() { return CONFIG.radio.sources[RADIO.src % CONFIG.radio.sources.length]; }
 
 function easter(y) { // gregoriansk påskedag
   var a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4,
@@ -420,8 +427,8 @@ function radioShouldPlay(now) {
   return m >= w.from && m < w.to;
 }
 function radioStart() {
-  var a = $("radio");
-  a.src = RADIO.url + (RADIO.url.indexOf("?") > -1 ? "&" : "?") + "t=" + new Date().getTime();
+  var a = $("radio"), u = radioSource().url;
+  a.src = u + (u.indexOf("?") > -1 ? "&" : "?") + "t=" + new Date().getTime();
   a.load(); a.play();
   RADIO.playing = true; radioStatus();
 }
@@ -436,10 +443,12 @@ function radioStatus(msg) {
   if (!RADIO.armed) { el.innerHTML = "📻 Trykk på skjermen for å slå på radio"; el.className = ""; return; }
   var w = radioWindow(new Date());
   if (RADIO.playing) {
-    el.innerHTML = "📻 " + CONFIG.radio.name + " spiller" + (RADIO.manualOn ? "" : " til " + w.toText) + " · trykk for å stoppe";
+    el.innerHTML = "📻 " + CONFIG.radio.name + " spiller" + (RADIO.manualOn ? "" : " til " + w.toText) +
+      " (" + radioSource().label + ") · trykk for å stoppe";
     el.className = "on";
   } else {
-    el.innerHTML = "📻 " + CONFIG.radio.name + " " + w.fromText + "–" + w.toText + " · trykk for å spille nå";
+    el.innerHTML = "📻 " + CONFIG.radio.name + " " + w.fromText + "–" + w.toText + " · trykk for å spille nå" +
+      (RADIO.lastError ? " <span class=\"late\">(" + RADIO.lastError + ")</span>" : "");
     el.className = "";
   }
 }
@@ -449,7 +458,7 @@ function radioArm() {
   RADIO.armed = true; RADIO.armedAt = new Date().getTime();
   var a = $("radio");
   if (radioShouldPlay(new Date())) { radioStart(); return; }
-  a.src = RADIO.url; a.play(); a.pause();
+  a.src = radioSource().url; a.play(); a.pause();
   radioStatus();
 }
 function radioToggle(e) {
@@ -475,7 +484,10 @@ function radioTick() {
 }
 function radioUrl() {
   request("GET", "radio.json?t=" + new Date().getTime(), null, {}, function (err, data) {
-    if (!err && data && data.url) RADIO.url = data.url;
+    if (!err && data && data.url) {
+      var list = CONFIG.radio.sources;
+      list[list.length - 1] = { label: "hls", url: data.url };
+    }
   });
 }
 
@@ -489,9 +501,16 @@ function boot() {
   document.addEventListener("touchend", radioArm, false);
   document.addEventListener("click", radioArm, false);
   $("radio-status").addEventListener("click", radioToggle, false);
+  // Feil: prøv neste strøm med en gang (elementet er allerede "låst opp" av første trykk)
   $("radio").addEventListener("error", function () {
-    if (RADIO.playing) { RADIO.playing = false; radioStatus("📻 Radioen falt ut – prøver igjen"); }
+    if (!RADIO.playing || !$("radio").getAttribute("src")) return;
+    var code = $("radio").error ? $("radio").error.code : "?";
+    RADIO.lastError = radioSource().label + " feilet, kode " + code;
+    RADIO.fails++; RADIO.src++;
+    if (RADIO.fails <= CONFIG.radio.sources.length) { radioStart(); }
+    else { RADIO.playing = false; radioStatus(); }
   }, false);
+  $("radio").addEventListener("playing", function () { RADIO.fails = 0; RADIO.lastError = ""; radioStatus(); }, false);
   radioUrl(); setInterval(radioUrl, 3600000);
   radioTick(); setInterval(radioTick, 20000);
   for (var i = 0; i < TASKS.length; i++) {
