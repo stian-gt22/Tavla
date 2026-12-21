@@ -53,17 +53,20 @@ jobs:
             && grep -q '"https' radio.tmp && mv radio.tmp radio.json || echo "Radio feilet, beholder forrige"
           rm -f radio.tmp
 
+      - name: Hent "dagen i dag" fra Wikipedia
+        run: python3 today.py > /dev/null || echo "Dagen i dag feilet, beholder forrige"
+
       - name: Lagre og publiser
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           git config user.name "tavla-bot"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          for f in weather.json news.json radio.json; do
+          for f in weather.json news.json radio.json today.json; do
             if [ -f "$f" ]; then git add "$f"; fi
           done
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "Oppdater vær, nyheter og radio"
+          git commit -m "Oppdater tavla"
           git pull --rebase origin main
           git push
           gh api -X POST "repos/${{ github.repository }}/pages/builds" || true
