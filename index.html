@@ -103,6 +103,9 @@ var CONFIG = {
   // Nattmodus: svart skjerm i dette tidsrommet (trykk på skjermen for å se tavla i 1 minutt)
   nightFrom: "23:00",
   nightTo: "06:30",
+  // Dvale på dagtid (svart skjerm) mandag–fredag, ikke på helligdager
+  daySleepFrom: "11:00",
+  daySleepTo: "16:00",
   nightPeekSeconds: 60,
   // Radio: NRK P2 etter fast tidsplan (krever ett trykk på skjermen etter at tavla er åpnet)
   radio: {
@@ -440,10 +443,15 @@ function tick() {
 
 /* ---------- nattmodus ---------- */
 function minutesOf(hm) { var a = hm.split(":"); return (+a[0]) * 60 + (+a[1]); }
-function isNight() {
-  var d = new Date(), m = d.getHours() * 60 + d.getMinutes();
-  var a = minutesOf(CONFIG.nightFrom), b = minutesOf(CONFIG.nightTo);
+function inWindow(m, from, to) {
+  var a = minutesOf(from), b = minutesOf(to);
   return a > b ? (m >= a || m < b) : (m >= a && m < b);
+}
+function isNight() { // "sover": natt hver dag + dagtid på hverdager
+  var d = new Date(), m = d.getHours() * 60 + d.getMinutes();
+  if (inWindow(m, CONFIG.nightFrom, CONFIG.nightTo)) return true;
+  var weekday = d.getDay() >= 1 && d.getDay() <= 5 && !isHoliday(d);
+  return weekday && inWindow(m, CONFIG.daySleepFrom, CONFIG.daySleepTo);
 }
 var peekUntil = 0, wasNight = isNight();
 function updateNight() {
